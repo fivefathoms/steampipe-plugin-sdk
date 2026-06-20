@@ -76,22 +76,34 @@ func (s *LocalPluginStream) Recv() (*proto.ExecuteResponse, error) {
 		return nil, err
 	}
 
-	// Check if done
+	// Check if done. Error() sets s.err before close(s.done), so observing the
+	// done close happens-after that write: a done with a pending error must return
+	// the error, not a clean (nil, nil) EOF.
 	select {
 	case <-s.done:
+		if err := s.err; err != nil {
+			s.err = nil
+			return nil, err
+		}
 		return nil, nil
 	case <-s.ctx.Done():
 		return nil, s.ctx.Err()
 	default:
 	}
 
-	// Wait for ready or context cancellation
+	// Wait for ready or context cancellation. ready and done can be closed at the
+	// same instant (Error() closes both), so a done win here must likewise surface
+	// any pending error rather than a clean EOF.
 	select {
 	case <-s.ready:
 		// ready channel closed, proceed
 	case <-s.ctx.Done():
 		return nil, s.ctx.Err()
 	case <-s.done:
+		if err := s.err; err != nil {
+			s.err = nil
+			return nil, err
+		}
 		return nil, nil
 	}
 
@@ -104,6 +116,10 @@ func (s *LocalPluginStream) Recv() (*proto.ExecuteResponse, error) {
 	// Try to get a row
 	select {
 	case <-s.done:
+		if err := s.err; err != nil {
+			s.err = nil
+			return nil, err
+		}
 		return nil, nil
 	case <-s.ctx.Done():
 		return nil, s.ctx.Err()
